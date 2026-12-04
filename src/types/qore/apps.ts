@@ -277,6 +277,32 @@ export type TQoreConnectionMessage = {
   intent: 'info' | 'warning' | 'success';
 };
 
+/**
+ * A rule that makes a connection's ping fail when its successful (HTTP 2xx) response reports an error in its body,
+ * as an API that answers a refused login with HTTP 200 does (Odoo's JSON-RPC login returns `"result": false`).
+ *
+ * The rule is checked against the deserialized response body by the server, on every ping transport, without
+ * calling the app: a monitored connection is pinged where the app's code cannot run.
+ */
+export interface IQorePingResponseError {
+  /**
+   * The dot-separated path of a value in the response body, as `result` or `error.data.message`; a numeric part
+   * indexes a list
+   */
+  path: string;
+  /**
+   * The value at `path` that reports the error; without it, any value at `path` other than `null` reports it
+   */
+  value?: string | number | boolean;
+  /** The error message, naming the cause for the user, as `Odoo refused the user name or password` */
+  message: string;
+  /**
+   * The dot-separated path of a string in the response body that is added to the message, as the service's own
+   * description of the error
+   */
+  message_path?: string;
+}
+
 export interface IQoreRestConnectionModifiers<
   ModifierOptions extends Record<string, IQoreConnectionOption> = Record<string, IQoreConnectionOption>,
 > {
@@ -308,4 +334,9 @@ export interface IQoreRestConnectionModifiers<
       of the given action option in each call where the option is present
   */
   conn_option_map?: Record<keyof ModifierOptions, string>;
+  /**
+   * Rules that make the connection's ping fail with a descriptive error when a successful (HTTP 2xx) response
+   * reports an error in its body; the first rule that matches gives the error
+   */
+  ping_response_errors?: IQorePingResponseError[];
 }
