@@ -312,6 +312,11 @@ export interface IQoreRestConnectionModifiers<
   options?: ModifierOptions;
   required_options?: string;
   url_template_options?: Array<string>;
+  /**
+   * Names the options marked as sensitive that the app puts into the addresses of its own requests (options of
+   * `url_template_options`); such addresses are masked in messages
+   */
+  sensitive_url_template_options?: Array<string>;
   // code that can set additional connection option after the connection has been authorized
   set_options_post_auth?: (
     context: Omit<TQoreAppActionFunctionContext<ModifierOptions>, 'opts'>,
