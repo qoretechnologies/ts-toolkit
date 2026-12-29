@@ -268,6 +268,8 @@ export interface TQoreRecordBasedApp<
    * ```
    */
   search_records?: TQoreSearchRecordsFunction<RestModifierOptions>;
+  /** Each call of the records function reads one page and returns { records, more } */
+  search_records_pages?: boolean;
   update_records?: TQoreUpdateRecordsFunction<RestModifierOptions>;
   delete_records?: TQoreDeleteRecordsFunction<RestModifierOptions>;
   create_records?: TQoreCreateRecordsFunction<RestModifierOptions>;
@@ -369,12 +371,18 @@ export type TQoreSearchRecordsFieldReference = {
 
 export type TQoreSearchRecordsValue = { value: any };
 
+/** A page of records in column format; "more" is false for the last page */
+export interface IQoreRecordPage {
+  records: Record<string, any[]> | null;
+  more: boolean;
+}
+
 export type TQoreSearchRecordsIterator<
   RestModifierOptions extends Record<string, IQoreConnectionOption> = Record<string, IQoreConnectionOption>,
 > = (
   context: TQoreAppActionFunctionContext<RestModifierOptions>,
   block_size: number,
-) => Promise<Record<string, any[]> | null> | Record<string, any[]> | null;
+) => Promise<Record<string, any[]> | IQoreRecordPage | null> | Record<string, any[]> | IQoreRecordPage | null;
 
 export const EQoreRecordBasedAppErrorCodes = {
   DUPLICATE_RECORD: 'DUPLICATE-RECORD',
