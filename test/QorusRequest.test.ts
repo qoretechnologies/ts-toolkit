@@ -1,4 +1,7 @@
 import dotenv from 'dotenv';
+import { createServer } from 'net';
+import type { AddressInfo } from 'net';
+import { inspect } from 'util';
 import { QorusAuthenticator, QorusRequest } from '../src';
 import ErrorInternal from '../src/managers/error/ErrorInternal';
 import ErrorQorusRequest from '../src/managers/error/ErrorQorusRequest';
@@ -224,7 +227,209 @@ describe('QorusRequest unit tests', () => {
 
     expect(error).toBeInstanceOf(ErrorQorusRequest);
     expect((error as ErrorQorusRequest).name).toEqual('Network Error');
-    expect((error as ErrorQorusRequest).message).toEqual('getaddrinfo ENOTFOUND qorus.invalid');
+    expect((error as ErrorQorusRequest).message).toEqual('QorusRequest error: Failed to connect to server');
+    expect((error as ErrorQorusRequest).statusCode).toEqual(0);
+  });
+
+  it('Should keep the kind of a transport failure as the cause', async () => {
+    fetchSpy.mockRejectedValue(Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }));
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).message).toEqual('fetch failed');
+    expect((error as ErrorQorusRequest).cause).toEqual({ name: 'Error', code: 'ECONNREFUSED' });
+    expect((error as ErrorQorusRequest).headers).toBeUndefined();
+    expect(JSON.stringify(error)).toEqual('{"name":"Network Error","statusCode":0,"isOperational":true}');
+  });
+
+  /** Everything that a log or a caller can print of an error */
+  const printed = (error: unknown): string =>
+    [
+      (error as Error).message,
+      (error as Error).stack,
+      String(error),
+      inspect(error, { depth: null, showHidden: true }),
+      JSON.stringify(error),
+    ].join('\n');
+
+  it.each([
+    ['an address with a login', 'http://made-up-user:made-up-pass@127.0.0.1:9', undefined, undefined],
+    ['a port out of range', 'http://made-up-user:made-up-pass@127.0.0.1:99999', undefined, 'ERR_INVALID_URL'],
+    ['a header that cannot be sent', 'http://127.0.0.1:9', 'made-up-token\nmade-up-rest', undefined],
+  ])('Should report the kind of the failure for %s', async (_, url, authToken, code) => {
+    fetchSpy.mockRestore();
+
+    const error = await captureError(() =>
+      QorusRequest.get(
+        { path: '/made-up-path', params: { key: 'made-up-query' } },
+        { url, endpointId: 'qorusRequestUnitTests', authToken },
+      ),
+    );
+
+    expect(printed(error)).not.toContain('made-up');
+    expect(error).toBeInstanceOf(ErrorQorusRequest);
+    expect((error as ErrorQorusRequest).message).toEqual('QorusRequest error: Failed to connect to server');
+    expect((error as ErrorQorusRequest).statusCode).toEqual(0);
+    expect((error as ErrorQorusRequest).cause?.name).toEqual('TypeError');
+    expect((error as ErrorQorusRequest).cause?.cause?.code).toEqual(code);
+  });
+
+  it('Should report the code of a refused connection', async () => {
+    fetchSpy.mockRestore();
+    // a port that was free a moment ago
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    await new Promise((resolve) => server.close(resolve));
+
+    const error = await captureError(() =>
+      QorusRequest.get(
+        { path: '/made-up-path', params: { key: 'made-up-query' } },
+        { url: `http://127.0.0.1:${port}`, endpointId: 'qorusRequestUnitTests' },
+      ),
+    );
+
+    expect((error as ErrorQorusRequest).message).toEqual('fetch failed');
+    expect((error as ErrorQorusRequest).cause).toEqual({
+      name: 'TypeError',
+      cause: { name: 'Error', code: 'ECONNREFUSED' },
+    });
+    expect(printed(error)).not.toContain('made-up');
+  });
+
+  it.each([
+    ['a time-out', new DOMException('made-up', 'TimeoutError'), { name: 'TimeoutError' }],
+    ['an abort', new DOMException('made-up', 'AbortError'), { name: 'AbortError' }],
+    [
+      'a time-out of the connection',
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('made-up'), { name: 'ConnectTimeoutError', code: 'UND_ERR_CONNECT_TIMEOUT' }),
+      }),
+      { name: 'TypeError', cause: { name: 'ConnectTimeoutError', code: 'UND_ERR_CONNECT_TIMEOUT' } },
+    ],
+    [
+      'an error of a Qore host',
+      Object.assign(new Error('made-up'), { code: 'SOCKET-CONNECT-ERROR' }),
+      { name: 'Error', code: 'SOCKET-CONNECT-ERROR' },
+    ],
+    [
+      'an error with other properties',
+      Object.assign(new Error('made-up'), {
+        name: 'made-up',
+        code: 'made-up',
+        input: 'made-up',
+        cause: { name: 'Error: made-up', code: ['made-up'], message: 'made-up', cause: new Error('made-up') },
+      }),
+      { cause: {} },
+    ],
+    [
+      'a refused client certificate',
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('made-up'), { code: 'ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE' }),
+      }),
+      { name: 'TypeError', cause: { name: 'Error', code: 'ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE' } },
+    ],
+    ['a text', 'made-up', {}],
+    ['nothing', undefined, undefined],
+  ])('Should name the kind of %s', async (_, failure, cause) => {
+    fetchSpy.mockRejectedValue(failure);
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).name).toEqual('Network Error');
+    expect((error as ErrorQorusRequest).cause).toEqual(cause);
+    expect(printed(error)).not.toContain('made-up');
+  });
+
+  it.each([
+    ['a text before the code', 'made-up ECONNREFUSED'],
+    ['a text after the code', 'ECONNREFUSED made-up'],
+    ['a line after the code', 'ECONNREFUSED\n'],
+    ['a text before the code of a Qore host', 'made-up SOCKET-CONNECT-ERROR'],
+    ['a text after the code of a Qore host', 'SOCKET-CONNECT-ERROR made-up'],
+    ['an address', 'HTTP://127.0.0.1/X'],
+    ['two slashes', 'ERR_SSL_X//Y'],
+    ['a scheme', 'ERR_SSL_HTTP://X'],
+    ['a query', 'ERR_SSL_X?Y'],
+    ['a slash outside of the codes of OpenSSL', 'ERR_X/Y'],
+    ['a long code', `E${'A'.repeat(31)}`],
+    ['a long code of a Qore host', `SOCKET-${'A'.repeat(58)}`],
+    ['a long code of OpenSSL', `ERR_SSL_${'A'.repeat(83)}`],
+    ['a list', ['ECONNREFUSED']],
+    ['a number', 20],
+  ])('Should not take over a code with the form of %s', async (_, code) => {
+    fetchSpy.mockRejectedValue({ code, cause: { code } });
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).cause).toEqual({ cause: {} });
+  });
+
+  it.each([
+    ['a text before the name', 'made-up TypeError'],
+    ['a text after the name', 'TypeError made-up'],
+    ['an address', 'HTTP://127.0.0.1/Error'],
+    ['a long name', `${'A'.repeat(42)}Error`],
+    ['a list', ['TypeError']],
+  ])('Should not take over a name with the form of %s', async (_, name) => {
+    fetchSpy.mockRejectedValue({ name, cause: { name } });
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).cause).toEqual({ cause: {} });
+  });
+
+  it.each([
+    ['a JSON object without a description', '{"error":"slow down"}', '{"error":"slow down"}', 'INTERNAL-ERROR'],
+    ['a text', 'slow down', 'slow down', 'INTERNAL-ERROR'],
+    ['a JSON null', 'null', 'null', 'INTERNAL-ERROR'],
+    ['a status of its own', '{"status":7,"err":"SLOW","desc":"slow down"}', 'slow down', 'SLOW'],
+    ['a description without a status', '{"err":"SLOW","desc":"slow down"}', 'slow down', 'SLOW'],
+  ])('Should report the HTTP status of an error whose body is %s', async (_, body, message, name) => {
+    fetchSpy.mockResolvedValue(stubResponse({ ok: false, status: 429, statusText: 'Too Many Requests', body }));
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/system' }, unitEndpoint));
+
+    expect(error).toBeInstanceOf(ErrorQorusRequest);
+    expect((error as ErrorQorusRequest).statusCode).toEqual(429);
+    expect((error as ErrorQorusRequest).message).toEqual(message);
+    expect((error as ErrorQorusRequest).name).toEqual(name);
+    expect((error as ErrorQorusRequest).cause).toBeUndefined();
+    expect(JSON.stringify(error)).toEqual(JSON.stringify({ name, statusCode: 429, isOperational: true }));
+  });
+
+  it('Should hand back only the retry, rate limit and request ID headers of an error', async () => {
+    fetchSpy.mockResolvedValue(
+      stubResponse({
+        ok: false,
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: {
+          'Retry-After': '30',
+          ratelimit: '"default";r=0;t=30',
+          'ratelimit-reset': '30',
+          'x-ratelimit-remaining': '0',
+          'x-rate-limit-limit': '100',
+          'x-request-id': 'req-1',
+          'set-cookie': 'session=made-up',
+          'content-type': 'application/json',
+          'x-ratelimited-by': 'proxy',
+        },
+        body: '{"error":"slow down"}',
+      }),
+    );
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/system' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).headers).toEqual({
+      'retry-after': '30',
+      ratelimit: '"default";r=0;t=30',
+      'ratelimit-reset': '30',
+      'x-ratelimit-remaining': '0',
+      'x-rate-limit-limit': '100',
+      'x-request-id': 'req-1',
+    });
+    expect(Object.keys(error as ErrorQorusRequest)).toEqual(['name', 'statusCode', 'isOperational']);
   });
 
   it('Should throw an internal error when no endpoint has been initialized', async () => {

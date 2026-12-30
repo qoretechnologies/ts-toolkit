@@ -127,7 +127,7 @@ export class QorusAuthenticator {
       await QorusRequest.post({ path: `${this.apiPathsAuthenticator.logout}` });
       return true;
     } catch (error: any) {
-      throw new ErrorInternal(`Unable to logout user from the endpoint ${this.selectedEndpoint}`);
+      throw new ErrorInternal(`Unable to logout user from the endpoint "${this.selectedEndpoint.endpointId}"`);
     } finally {
       this.selectedEndpoint.authToken = undefined;
       this.allApiPaths = apiPathsInitial;
@@ -183,7 +183,7 @@ export class QorusAuthenticator {
       );
       if (!resp?.data) {
         throw new ErrorInternal(
-          `Cannot verify no-auth please check your url "${endpoint?.url ?? this.selectedEndpoint?.url}" and try again`,
+          `Cannot verify no-auth please check the url of the endpoint "${actualEndpoint.endpointId}" and try again`,
         );
       }
 
@@ -198,9 +198,9 @@ export class QorusAuthenticator {
       return true;
     } catch (error: any) {
       throw new ErrorInternal(
-        `Unable to connect to ${actualEndpoint.url}, please check the url / connection and try again. ${
-          error ? JSON.stringify(error) : ''
-        }`,
+        `Unable to connect to the endpoint "${
+          actualEndpoint.endpointId
+        }", please check the url / connection and try again. ${error ? JSON.stringify(error) : ''}`,
       );
     }
   }
@@ -322,7 +322,7 @@ export class QorusAuthenticator {
 
     const responseData = resp;
     if (typeof responseData?.data === 'undefined') {
-      throw new ErrorInternal(`${responseData ?? ''}`);
+      throw new ErrorInternal('The answer to the login has no data');
     }
     if (responseData?.data?.token) {
       const { token } = responseData?.data;

@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
-import { QorusAuthenticator } from '../src';
+import { inspect } from 'util';
+import { QorusAuthenticator, QorusRequest } from '../src';
 import ErrorInternal from '../src/managers/error/ErrorInternal';
 import ErrorQorusRequest from '../src/managers/error/ErrorQorusRequest';
 import { describeIntegration, getIntegrationEnv, itIntegration } from './integrationEnv';
@@ -61,6 +62,69 @@ describeIntegration.skip('QorusLogin Utility Class Tests', () => {
     const endpoints = QorusAuthenticator.getAllEndpoints();
 
     expect(endpoints.length).toMatchSnapshot();
+  });
+});
+
+describe('QorusAuthenticator errors name the endpoint by its id', () => {
+  const endpoint = {
+    url: 'http://made-up-user:made-up-pass@127.0.0.1:9/made-up-path',
+    endpointId: 'errorTexts',
+    authToken: 'made-up-token',
+  };
+
+  beforeEach(() => {
+    QorusAuthenticator.reset();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    QorusAuthenticator.reset();
+  });
+
+  const captureInternalError = async (call: () => Promise<unknown>): Promise<ErrorInternal> => {
+    const error = await call().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+
+    expect(error).toBeInstanceOf(ErrorInternal);
+    expect(inspect(error, { depth: null, showHidden: true })).not.toContain('made-up');
+    return error as ErrorInternal;
+  };
+
+  it.each([
+    ['the request fails', undefined],
+    ['the answer has no data', {}],
+  ])('Should name the endpoint if %s', async (_, answer) => {
+    if (answer) {
+      jest.spyOn(QorusRequest, 'get').mockResolvedValue(answer);
+    }
+
+    const error = await captureInternalError(() => QorusAuthenticator.checkNoAuth(endpoint));
+
+    expect(error.message).toContain('Unable to connect to the endpoint "errorTexts", please check the url');
+  });
+
+  it('Should name the endpoint if the logout fails', async () => {
+    QorusAuthenticator.addEndpoint(endpoint);
+    QorusAuthenticator.getSelectedEndpoint()!.authToken = endpoint.authToken;
+
+    const error = await captureInternalError(() => QorusAuthenticator.logout());
+
+    expect(error.message).toEqual('Unable to logout user from the endpoint "errorTexts"');
+  });
+
+  it('Should report an answer to the login without data', async () => {
+    QorusAuthenticator.addEndpoint(endpoint);
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    jest.spyOn(QorusRequest, 'get').mockResolvedValue({ data: { noauth: false } });
+    jest.spyOn(QorusRequest, 'post').mockResolvedValue({ headers: { 'set-cookie': 'made-up' } });
+
+    const error = await captureInternalError(() =>
+      QorusAuthenticator.login({ user: 'made-up-user', pass: 'made-up-pass' }),
+    );
+
+    expect(error.message).toEqual('The answer to the login has no data');
   });
 });
 
