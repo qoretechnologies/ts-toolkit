@@ -1,6 +1,6 @@
 import qs from 'qs';
 import ErrorInternal from './managers/error/ErrorInternal';
-import ErrorQorusRequest, { IErrorQorusRequestParams } from './managers/error/ErrorQorusRequest';
+import ErrorQorusRequest, { getCause, IErrorQorusRequestParams } from './managers/error/ErrorQorusRequest';
 import QorusAuthenticator, { IEndpoint } from './QorusAuthenticator';
 import { isValidStringArray } from './utils';
 
@@ -67,6 +67,28 @@ export interface IDefaultHeaders {
 }
 
 /**
+ * The response headers that an `ErrorQorusRequest` carries: when to try again, the rate limit and the request ID.
+ * Every other header stays out, as an error is often logged or passed on.
+ */
+const ERROR_HEADERS = /^(retry-after|(x-)?rate-?limit(-.+)?|(x-)?request-id)$/;
+
+/** The texts of an error without an answer; `fetch()` itself gives the first one to a failure of the connection */
+const FETCH_FAILED = 'fetch failed';
+const NOT_CONNECTED = 'QorusRequest error: Failed to connect to server';
+
+/**
+ * Describes the failure of a request without an answer: one of the two texts, and the code of the failure, if there is
+ * one.  The code of the cause comes first, as `fetch()` wraps the error of the connection.
+ */
+const describeFailure = (error: unknown): string => {
+  const text = (error as Error | undefined)?.message === FETCH_FAILED ? FETCH_FAILED : NOT_CONNECTED;
+  const { code, cause } = getCause(error);
+  const reason = cause?.code ?? code;
+
+  return reason ? `${text} (${reason})` : text;
+};
+
+/**
  * QorusRequest class is wrapper for https request to Qorus server apis
  * - Adds default headers to the https request
  * - Allows creation of request parameters from a js object
@@ -130,6 +152,21 @@ export class QorusRequest {
     }
   };
 
+  /**
+   * Helper method to pick the response headers that an error carries, with names in lower case
+   */
+  private getErrorHeaders = (response: Response): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      const name = key.toLowerCase();
+      if (ERROR_HEADERS.test(name)) {
+        headers[name] = value;
+      }
+    });
+
+    return headers;
+  };
+
   private makeRequest = async (
     type: 'GET' | 'PUT' | 'POST' | 'DELETE' | 'PATCH',
     props: IQorusRequestParams,
@@ -182,17 +219,23 @@ export class QorusRequest {
         response = await fetch(fetchUrl, fetchConfig);
       } catch (error) {
         // Handle network errors (connection refused, timeout, etc.)
-        throw new ErrorQorusRequest({
-          status: 0,
-          err: 'Network Error',
-          desc: error instanceof Error ? error.message : 'QorusRequest error: Failed to connect to server',
-        });
+        throw new ErrorQorusRequest(
+          {
+            status: 0,
+            err: 'Network Error',
+            desc: describeFailure(error),
+          },
+          { cause: error },
+        );
       }
 
       if (!response.ok) {
         const errorData = await this.parseErrorResponse(response);
 
-        throw new ErrorQorusRequest(errorData);
+        throw new ErrorQorusRequest(errorData, {
+          statusCode: response.status,
+          headers: this.getErrorHeaders(response),
+        });
       }
 
       // Convert response headers to a plain object
