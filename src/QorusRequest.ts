@@ -1,6 +1,6 @@
 import qs from 'qs';
 import ErrorInternal from './managers/error/ErrorInternal';
-import ErrorQorusRequest, { IErrorQorusRequestParams } from './managers/error/ErrorQorusRequest';
+import ErrorQorusRequest, { getCause, IErrorQorusRequestParams } from './managers/error/ErrorQorusRequest';
 import QorusAuthenticator, { IEndpoint } from './QorusAuthenticator';
 import { isValidStringArray } from './utils';
 
@@ -75,6 +75,18 @@ const ERROR_HEADERS = /^(retry-after|(x-)?rate-?limit(-.+)?|(x-)?request-id)$/;
 /** The texts of an error without an answer; `fetch()` itself gives the first one to a failure of the connection */
 const FETCH_FAILED = 'fetch failed';
 const NOT_CONNECTED = 'QorusRequest error: Failed to connect to server';
+
+/**
+ * Describes the failure of a request without an answer: one of the two texts, and the code of the failure, if there is
+ * one.  The code of the cause comes first, as `fetch()` wraps the error of the connection.
+ */
+const describeFailure = (error: unknown): string => {
+  const text = (error as Error | undefined)?.message === FETCH_FAILED ? FETCH_FAILED : NOT_CONNECTED;
+  const { code, cause } = getCause(error);
+  const reason = cause?.code ?? code;
+
+  return reason ? `${text} (${reason})` : text;
+};
 
 /**
  * QorusRequest class is wrapper for https request to Qorus server apis
@@ -211,8 +223,7 @@ export class QorusRequest {
           {
             status: 0,
             err: 'Network Error',
-            // one of the two texts; the cause has the kind of the failure
-            desc: (error as Error | undefined)?.message === FETCH_FAILED ? FETCH_FAILED : NOT_CONNECTED,
+            desc: describeFailure(error),
           },
           { cause: error },
         );

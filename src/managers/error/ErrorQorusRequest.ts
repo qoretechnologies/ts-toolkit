@@ -42,7 +42,7 @@ const getKind = (error: unknown): Omit<IErrorQorusRequestCause, 'cause'> => {
 };
 
 /** Returns the kind of an error and of its own cause; a cause without a known name or code is an empty object */
-const getCause = (error: unknown): IErrorQorusRequestCause => {
+export const getCause = (error: unknown): IErrorQorusRequestCause => {
   const { cause } = Object(error) as { cause?: unknown };
 
   return { ...getKind(error), ...(cause !== undefined && cause !== null && { cause: getKind(cause) }) };

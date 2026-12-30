@@ -236,11 +236,13 @@ describe('QorusRequest unit tests', () => {
 
     const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
 
-    expect((error as ErrorQorusRequest).message).toEqual('fetch failed');
+    expect((error as ErrorQorusRequest).message).toEqual('fetch failed (ECONNREFUSED)');
     expect((error as ErrorQorusRequest).cause).toEqual({ name: 'Error', code: 'ECONNREFUSED' });
     expect((error as ErrorQorusRequest).headers).toBeUndefined();
     expect(JSON.stringify(error)).toEqual('{"name":"Network Error","statusCode":0,"isOperational":true}');
   });
+
+  const NOT_CONNECTED = 'QorusRequest error: Failed to connect to server';
 
   /** Everything that a log or a caller can print of an error */
   const printed = (error: unknown): string =>
@@ -268,7 +270,9 @@ describe('QorusRequest unit tests', () => {
 
     expect(printed(error)).not.toContain('made-up');
     expect(error).toBeInstanceOf(ErrorQorusRequest);
-    expect((error as ErrorQorusRequest).message).toEqual('QorusRequest error: Failed to connect to server');
+    expect((error as ErrorQorusRequest).message).toEqual(
+      `QorusRequest error: Failed to connect to server${code ? ` (${code})` : ''}`,
+    );
     expect((error as ErrorQorusRequest).statusCode).toEqual(0);
     expect((error as ErrorQorusRequest).cause?.name).toEqual('TypeError');
     expect((error as ErrorQorusRequest).cause?.cause?.code).toEqual(code);
@@ -289,7 +293,7 @@ describe('QorusRequest unit tests', () => {
       ),
     );
 
-    expect((error as ErrorQorusRequest).message).toEqual('fetch failed');
+    expect((error as ErrorQorusRequest).message).toEqual('fetch failed (ECONNREFUSED)');
     expect((error as ErrorQorusRequest).cause).toEqual({
       name: 'TypeError',
       cause: { name: 'Error', code: 'ECONNREFUSED' },
@@ -339,6 +343,37 @@ describe('QorusRequest unit tests', () => {
     expect((error as ErrorQorusRequest).name).toEqual('Network Error');
     expect((error as ErrorQorusRequest).cause).toEqual(cause);
     expect(printed(error)).not.toContain('made-up');
+  });
+
+  it.each([
+    ['its own code', { message: 'made-up', code: 'SOCKET-CONNECT-ERROR' }, `${NOT_CONNECTED} (SOCKET-CONNECT-ERROR)`],
+    [
+      'its own code, if its cause has none',
+      { message: 'made-up', code: 'SOCKET-CONNECT-ERROR', cause: { code: 'made-up' } },
+      `${NOT_CONNECTED} (SOCKET-CONNECT-ERROR)`,
+    ],
+    [
+      'the code of its cause',
+      { message: 'fetch failed', cause: { message: 'made-up', code: 'UND_ERR_CONNECT_TIMEOUT' } },
+      'fetch failed (UND_ERR_CONNECT_TIMEOUT)',
+    ],
+    [
+      'the code of its cause before its own',
+      { message: 'fetch failed', code: 'UND_ERR', cause: { code: 'ECONNRESET' } },
+      'fetch failed (ECONNRESET)',
+    ],
+    ['no code, if there is none', { message: 'fetch failed', cause: { message: 'made-up' } }, 'fetch failed'],
+    [
+      'no code, if none has the form of one',
+      { message: 'made-up', code: 'made-up', cause: { code: 'HTTP://MADE-UP' } },
+      NOT_CONNECTED,
+    ],
+  ])('Should describe a failure with %s', async (_, failure, description) => {
+    fetchSpy.mockRejectedValue(failure);
+
+    const error = await captureError(() => QorusRequest.get({ path: '/api/latest/public/info' }, unitEndpoint));
+
+    expect((error as ErrorQorusRequest).message).toEqual(description);
   });
 
   it.each([
